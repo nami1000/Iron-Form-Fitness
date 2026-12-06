@@ -339,3 +339,27 @@ test('re-reporting the same area merges and restarts the 2-week clock', async ()
   assert.equal(r.injuries[0].severity, 'sharp');
   assert.equal(r.injuries[0].nextCheck, '2026-11-24');
 });
+
+// ───── weigh-in typos (regression: 1328 lb logged for 132.8 lb) ─────
+test('implausible weigh-ins are ignored for current weight, trend and projection', async () => {
+  const { latestWeight, validWeighIns, isPlausibleWeight, projection } = await import('../js/engine/progress.js');
+  const profile = { ...base, kg: 60.237 }; // 132.8 lb after rebuild
+  const weighIns = [{ date: '2026-11-01', kg: 62.142 }, { date: '2026-11-16', kg: 61.235 }, { date: '2026-12-06', kg: 602.37 }];
+  const st = { profile, weighIns, logs: [], plan: { ...plan, startDate: '2026-12-06', targetDate: '2027-01-09', assessment: assessGoal(profile, 1.5, parseKey('2027-01-09'), 100, parseKey('2026-12-06')) } };
+  assert.equal(isPlausibleWeight(602.37, 60.237), false);
+  assert.equal(isPlausibleWeight(300.5), false);
+  assert.equal(isPlausibleWeight(59.5, 60.237), true);
+  assert.equal(validWeighIns(st).length, 2);
+  assert.ok(Math.abs(latestWeight(st) - 60.237) < 1e-6); // rebuild weight (plan starts 12-06), not the typo
+  const p = projection(st, parseKey('2026-12-06'));
+  assert.ok(p.current < 70 && p.projectedKg < 70, `current ${p.current}`);
+  assert.ok(p.projectedLoss >= 0);
+});
+
+test('after a rebuild, the rebuild weight is "now" until a newer weigh-in', async () => {
+  const { latestWeight } = await import('../js/engine/progress.js');
+  const st = { profile: { ...base, kg: 60.237 }, plan: { ...plan, startDate: '2026-12-06' }, weighIns: [{ date: '2026-11-16', kg: 61.235 }, { date: '2026-12-06', kg: 602.37 }] };
+  assert.equal(latestWeight(st), 60.237);
+  st.weighIns.push({ date: '2026-12-13', kg: 59.9 });
+  assert.equal(latestWeight(st), 59.9);
+});

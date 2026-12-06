@@ -1,5 +1,5 @@
 // Glue between stored state and the engine.
-import { load, update } from './store.js';
+import { load, update, updateQuiet } from './store.js';
 import { assessGoal } from './engine/calc.js';
 import { avgExerciseKcalPerDay, buildSession, recoverySession, dateKey, DAY_TYPES, addDays, parseKey, dayIndex, weekSchedule } from './engine/planner.js';
 import { projection, computeStreak, projectionChange } from './engine/progress.js';
@@ -86,7 +86,7 @@ export function refreshProjection() {
   const st = S();
   const p = projection(st);
   const change = projectionChange(st.lastProjectedLoss, p, (kg) => fmtW(kg));
-  update((s) => {
+  updateQuiet((s) => {
     if (change) s.notices.unshift({ date: dateKey(new Date()), ...change });
     s.notices = s.notices.slice(0, 20);
     s.lastProjectedLoss = p.projectedLoss;

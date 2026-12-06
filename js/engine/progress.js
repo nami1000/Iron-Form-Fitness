@@ -35,9 +35,29 @@ export function computeStreak(plan, logs, today = new Date()) {
   return streak;
 }
 
+// A weigh-in is used only if it's a believable human weight and within 30 % of
+// the plan's starting weight. Anything else is almost certainly a typo (e.g.
+// 1328 lb for 132.8 lb) and would wreck the projection, so it is ignored and
+// flagged on the Progress page instead.
+export const WEIGHT_RANGE_KG = [35, 300];
+export const MAX_DEVIATION = 0.3;
+export function isPlausibleWeight(kg, refKg) {
+  if (!(kg >= WEIGHT_RANGE_KG[0] && kg <= WEIGHT_RANGE_KG[1])) return false;
+  return !refKg || Math.abs(kg - refKg) / refKg <= MAX_DEVIATION;
+}
+
+/** Weigh-ins that are safe to use, oldest first. */
+export function validWeighIns(state) {
+  const ref = state.profile?.kg;
+  return [...(state.weighIns || [])].filter((w) => isPlausibleWeight(w.kg, ref)).sort((a, b) => a.date.localeCompare(b.date));
+}
+
 export function latestWeight(state) {
-  const w = [...(state.weighIns || [])].sort((a, b) => a.date.localeCompare(b.date));
-  return w.length ? w[w.length - 1].kg : state.profile.kg;
+  const w = validWeighIns(state);
+  const last = w[w.length - 1];
+  // the weight entered when the plan was (re)built counts as a reading on its start day
+  if (!last || (state.plan?.startDate && last.date < state.plan.startDate)) return state.profile.kg;
+  return last.kg;
 }
 
 /** Least-squares slope (kg/day) of weigh-ins in the last `windowDays`. */
@@ -61,7 +81,8 @@ export function weightTrend(weighIns, today = new Date(), windowDays = 35) {
  * the measured weigh-in trend once there is enough data.
  */
 export function projection(state, today = new Date()) {
-  const { profile, plan, logs = [], weighIns = [] } = state;
+  const { profile, plan, logs = [] } = state;
+  const weighIns = validWeighIns(state);
   const a = plan.assessment;
   const startKg = profile.kg;
   const current = latestWeight(state);
@@ -116,7 +137,7 @@ export function projectionChange(prevLoss, proj, fmt) {
 }
 
 export function needsWeighIn(state, today = new Date()) {
-  const w = state.weighIns || [];
+  const w = validWeighIns(state);
   if (!w.length) return Math.round((parseKey(dateKey(today)) - parseKey(state.plan.startDate)) / DAY_MS) >= 7;
   const last = [...w].sort((a, b) => a.date.localeCompare(b.date)).pop();
   return (parseKey(dateKey(today)) - parseKey(last.date)) / DAY_MS >= 7;

@@ -42,7 +42,7 @@ export function save() {
 // Data lives under data/users/<your id>/, which is private to you. The core
 // state is one document; workout logs are split into one document per month
 // so each stays far below the 256 KiB document limit.
-const cloud = { db: null, uid: null, status: 'local', last: {}, timer: null, chain: Promise.resolve() };
+const cloud = { db: null, uid: null, status: 'local', ready: false, last: {}, timer: null, chain: Promise.resolve() };
 export const cloudStatus = () => cloud.status;
 
 const withTimeout = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), ms))]);
@@ -60,7 +60,9 @@ function splitState(st) {
 function ref(id) { return cloud.db.collection(`data/users/${cloud.uid}`).doc(id); }
 
 function scheduleCloudSave() {
-  if (!cloud.db) return;
+  // never write before the first cloud read has finished: a stale local copy
+  // must not overwrite newer data saved from another device
+  if (!cloud.db || !cloud.ready) return;
   clearTimeout(cloud.timer);
   cloud.timer = setTimeout(() => {
     const { core, months } = splitState(state);
@@ -100,12 +102,14 @@ export async function connectCloud(onRemoteNewer) {
         state = { ...DEFAULTS(), ...core, logs, settings: { ...DEFAULTS().settings, ...core.settings } };
         try { localStorage.setItem(KEY, JSON.stringify(state)); } catch { /* ignore */ }
         cloud.status = 'synced';
+        cloud.ready = true;
         onRemoteNewer?.();
         return true;
       }
     }
     cloud.status = 'synced';
-    if (state?.profile) scheduleCloudSave(); // push local data up
+    cloud.ready = true;
+    if (state?.profile) scheduleCloudSave(); // local copy is newer (or cloud empty): push it up
     return true;
   } catch (e) {
     cloud.status = 'error';
@@ -115,6 +119,17 @@ export async function connectCloud(onRemoteNewer) {
 }
 
 export function update(fn) { fn(state); save(); return state; }
+
+/**
+ * For values the app derives by itself (projection cache, best streak, notices).
+ * Saved on this device only: it does not count as "the user changed something",
+ * so it can never make a stale copy look newer than the one in the cloud.
+ */
+export function updateQuiet(fn) {
+  fn(state);
+  try { localStorage.setItem(KEY, JSON.stringify(state)); } catch { /* ignore */ }
+  return state;
+}
 
 export function exportJSON() {
   return JSON.stringify({ app: 'iron-form-fitness', exportedAt: new Date().toISOString(), data: state }, null, 2);

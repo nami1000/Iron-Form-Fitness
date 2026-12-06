@@ -2,10 +2,10 @@ import { h, mount, ring, fmtDate, modal, toast } from './dom.js';
 import { Trainer } from '../trainer.js';
 import { BY_ID, ISSUE_AREAS } from '../data/exercises.js';
 import { DAY_TYPES, dateKey, addDays, parseKey, LEVELS, CATCH_UP, exclusionReason } from '../engine/planner.js';
-import { rankFor, needsWeighIn } from '../engine/progress.js';
+import { rankFor, needsWeighIn, latestWeight, isPlausibleWeight } from '../engine/progress.js';
 import { fromKg, toKg, weightUnit, round } from '../engine/units.js';
 import { S, fmtW, sessionFor, todayType, streak, refreshProjection, dayPlan, thisWeek } from '../service.js';
-import { update } from '../store.js';
+import { update, updateQuiet } from '../store.js';
 import { unlockAudio } from '../music.js';
 import { dueCheckIns, answerCheckIn, PAIN_AREAS, CHECK_IN_DAYS, planProfile, planAvoid } from '../engine/injury.js';
 import { EXERCISES } from '../data/exercises.js';
@@ -40,39 +40,62 @@ export function exerciseRow(it, units, onClick) {
 export function weighInModal(onDone) {
   const st = S();
   const u = st.profile.units;
+  const prev = latestWeight(st);
   modal((box, close) => {
-    const inp = h('input', { type: 'number', step: '0.1', value: round(fromKg(latest(st), u), 1) });
+    const inp = h('input', { type: 'number', step: '0.1', inputmode: 'decimal', value: round(fromKg(prev, u), 1) });
+    const warn = h('div', {});
+    let confirmed = null; // value the user already confirmed despite the warning
+    const save = (kg) => {
+      update((s) => {
+        s.weighIns = s.weighIns.filter((w) => w.date !== dateKey());
+        s.weighIns.push({ date: dateKey(), kg });
+      });
+      const { change } = refreshProjection();
+      close();
+      toast(change ? change.text : 'Weight logged.', change ? 6000 : 2400);
+      onDone?.();
+    };
     box.append(h('h2', {}, 'Weekly weigh-in'),
       h('p', { class: 'small muted' }, 'Best done first thing in the morning, after the bathroom, before eating. Same time each week. Daily numbers bounce around with water, so the trend matters, not one reading.'),
-      h('div', { class: 'field' }, h('label', {}, `Weight (${weightUnit(u)})`), inp),
+      h('div', { class: 'field' }, h('label', {}, `Weight (${weightUnit(u)})`), inp), warn,
       h('button', {
         class: 'btn block', onclick: () => {
           const v = +inp.value;
           if (!(v > 0)) { toast('Enter your weight'); return; }
           const kg = toKg(v, u);
-          update((s) => {
-            s.weighIns = s.weighIns.filter((w) => w.date !== dateKey());
-            s.weighIns.push({ date: dateKey(), kg });
-          });
-          const { change } = refreshProjection();
-          close();
-          toast(change ? change.text : 'Weight logged.', change ? 6000 : 2400);
-          onDone?.();
+          const W = (x) => `${round(fromKg(x, u), 1)} ${weightUnit(u)}`;
+          if (!isPlausibleWeight(kg)) {
+            mount(warn, h('div', { class: 'card danger' }, h('p', { class: 'small' }, `${W(kg)} doesn't look right. Please check the number${guess(kg, prev, u)}.`)));
+            return;
+          }
+          const diff = Math.abs(kg - prev) / prev;
+          if (diff > 0.05 && confirmed !== v) {
+            confirmed = v;
+            mount(warn, h('div', { class: 'card alert' }, h('p', { class: 'small' }, `That's ${W(Math.abs(kg - prev))} ${kg > prev ? 'more' : 'less'} than your last reading (${W(prev)})${guess(kg, prev, u)}. Tap Log weight again if it's correct.`)));
+            return;
+          }
+          save(kg);
         },
       }, 'Log weight'));
   });
 }
 
-function latest(st) {
-  const w = [...st.weighIns].sort((a, b) => a.date.localeCompare(b.date)).pop();
-  return w ? w.kg : st.profile.kg;
+/** " (did you mean 132.8 lb?)" when a misplaced decimal point would explain the typo. */
+function guess(kg, prev, u) {
+  for (const f of [10, 0.1, 100]) {
+    const g = kg / f;
+    if (Math.abs(g - prev) / prev < 0.06) return ` (did you mean ${round(fromKg(g, u), 1)} ${weightUnit(u)}?)`;
+  }
+  return '';
 }
+
+const latest = (st) => latestWeight(st);
 
 export function renderHome(root) {
   const st = S();
   const { p } = refreshProjection();
   const s = streak();
-  if (s > st.bestStreak) update((x) => { x.bestStreak = s; });
+  if (s > st.bestStreak) updateQuiet((x) => { x.bestStreak = s; });
   const rank = rankFor(st.logs.length);
   const today = new Date();
   const tKey = dateKey(today);

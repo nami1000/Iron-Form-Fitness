@@ -4,7 +4,7 @@ import { BY_ID } from '../data/exercises.js';
 import { DAY_TYPES } from '../engine/planner.js';
 import { rankFor } from '../engine/progress.js';
 import { S, fmtW, streak, refreshProjection } from '../service.js';
-import { update } from '../store.js';
+import { update, updateQuiet } from '../store.js';
 import { weighInModal } from './home.js';
 import { Trainer } from '../trainer.js';
 
@@ -21,7 +21,7 @@ export function renderSummary(root, id) {
   if (!log) { go('#/home'); return; }
   const { p, change } = refreshProjection();
   const s = streak();
-  if (s > st.bestStreak) update((x) => { x.bestStreak = s; });
+  if (s > st.bestStreak) updateQuiet((x) => { x.bestStreak = s; });
   const rank = rankFor(st.logs.length);
   const prevRank = rankFor(st.logs.length - 1);
   const info = log.recovery ? { label: 'Recovery Stretch', icon: '🧘' } : DAY_TYPES[log.type];

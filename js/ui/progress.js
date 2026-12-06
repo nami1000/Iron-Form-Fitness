@@ -5,12 +5,13 @@ import { S, fmtW, proj, streak } from '../service.js';
 import { weighInModal } from './home.js';
 import { muscleBars } from './summary.js';
 import { update } from '../store.js';
+import { validWeighIns, isPlausibleWeight } from '../engine/progress.js';
 
 function weightChart(st, p) {
   const u = st.profile.units;
   const start = parseKey(st.plan.startDate);
   const end = parseKey(st.plan.targetDate);
-  const pts = [{ date: st.plan.startDate, kg: st.profile.kg }, ...st.weighIns.filter((w) => w.date >= st.plan.startDate)].sort((a, b) => a.date.localeCompare(b.date));
+  const pts = [{ date: st.plan.startDate, kg: st.profile.kg }, ...validWeighIns(st).filter((w) => w.date >= st.plan.startDate)].sort((a, b) => a.date.localeCompare(b.date));
   const goalKg = st.profile.kg - st.plan.assessment.goalKg;
   const planKg = st.profile.kg - st.plan.assessment.planKg;
   const today = new Date();
@@ -77,6 +78,6 @@ export function renderProgress(root) {
         h('span', { class: 'small muted' }, `${fmtDuration(l.durationSec)} · ≈${l.kcal} kcal${l.rating ? ` · ${l.rating}` : ''}`))) : h('p', { class: 'muted small' }, 'No missions yet. Your first one is waiting on the Base screen.')),
     st.weighIns.length ? h('div', { class: 'card flat' }, h('h3', {}, 'Weigh-ins'),
       [...st.weighIns].sort((a, b) => b.date.localeCompare(a.date)).map((w) => h('div', { class: 'row between small', style: { padding: '4px 0' } },
-        h('span', {}, fmtDate(w.date)), h('span', {}, fmtW(w.kg), ' ',
+        h('span', {}, fmtDate(w.date)), h('span', {}, isPlausibleWeight(w.kg, st.profile.kg) ? null : h('span', { class: 'tag warn' }, 'ignored: looks like a typo'), fmtW(w.kg), ' ',
           h('button', { class: 'linkbtn tiny', onclick: () => { update((x) => { x.weighIns = x.weighIns.filter((y) => y !== w && !(y.date === w.date && y.kg === w.kg)); }); renderProgress(root); } }, 'delete'))))) : null);
 }

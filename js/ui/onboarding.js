@@ -9,6 +9,7 @@ import { COACHES, Voice, loadVoices, unlockAudio } from '../voice.js';
 import { Trainer } from '../trainer.js';
 import { S, draftPlan, commitPlan, fmtW } from '../service.js';
 import { update } from '../store.js';
+import { latestWeight } from '../engine/progress.js';
 import { musicPicker, stopPreview } from './musicpicker.js';
 import { GENRES } from '../music.js';
 
@@ -40,8 +41,7 @@ export function renderOnboarding(root, { editing = false } = {}) {
   const d = editing && st.profile ? structuredClone(st.profile) : defaultDraft();
   if (editing && st.profile) {
     // goal restarts from the latest weight
-    const w = [...st.weighIns].sort((a, b) => a.date.localeCompare(b.date)).pop();
-    if (w) d.kg = w.kg;
+    d.kg = latestWeight(st); // ignores typo readings
     d.coach = st.settings.coach;
     Object.assign(d, { music: st.settings.music, musicGenre: st.settings.musicGenre, musicVolume: st.settings.musicVolume, calmForYoga: st.settings.calmForYoga });
   }
@@ -296,6 +296,8 @@ export function renderOnboarding(root, { editing = false } = {}) {
       class: 'btn big block', onclick: () => {
         d.originalKg = st.profile?.originalKg ?? d.kg;
         commitPlan(d, { ...plan, version: (st.plan?.version || 0) + 1 });
+        // the weight entered here is today's weight: home, chart and projection start from it
+        if (editing) update((s) => { s.weighIns = s.weighIns.filter((w) => w.date !== dateKey()); s.weighIns.push({ date: dateKey(), kg: d.kg }); });
         update((s) => { Object.assign(s.settings, { coach: d.coach, music: d.music, musicGenre: d.musicGenre, musicVolume: d.musicVolume, calmForYoga: d.calmForYoga }); });
         toast(editing ? 'Plan updated.' : 'Welcome aboard, soldier!');
         navigate('/home');
