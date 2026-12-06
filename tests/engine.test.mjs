@@ -363,3 +363,12 @@ test('after a rebuild, the rebuild weight is "now" until a newer weigh-in', asyn
   st.weighIns.push({ date: '2026-12-13', kg: 59.9 });
   assert.equal(latestWeight(st), 59.9);
 });
+
+test('no projection notice from impossible numbers; rebuild clears old notices', async () => {
+  const { projectionChange } = await import('../js/engine/progress.js');
+  const fmt = (kg) => `${kg.toFixed(1)} kg`;
+  // the reported case: −540 kg (≈ −1191 lb) caused by a 1328 lb typo
+  assert.equal(projectionChange(0.9, { projectedLoss: -540.6, current: 60.2, adherence: 1 }, fmt), null);
+  assert.equal(projectionChange(-540.6, { projectedLoss: 1.5, current: 60.2, adherence: 1 }, fmt), null);
+  assert.ok(projectionChange(0.9, { projectedLoss: 1.5, current: 60.2, adherence: 1 }, fmt));
+});

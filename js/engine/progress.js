@@ -125,6 +125,13 @@ export function projection(state, today = new Date()) {
 /** Compare against the last stored projection; return a user-facing note if it moved meaningfully. */
 export function projectionChange(prevLoss, proj, fmt) {
   if (prevLoss == null) return null;
+  // Never announce impossible numbers (e.g. produced by a typo weigh-in): a
+  // projected loss or gain beyond 30 % of body weight can't be real.
+  const ref = proj.current || proj.startKg;
+  if (ref) {
+    const limit = MAX_DEVIATION * ref;
+    if (Math.abs(prevLoss) > limit || Math.abs(proj.projectedLoss) > limit) return null;
+  }
   const diff = proj.projectedLoss - prevLoss;
   if (Math.abs(diff) < 0.3) return null;
   const up = diff > 0;

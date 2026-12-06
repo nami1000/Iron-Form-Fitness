@@ -29,6 +29,7 @@ export function commitPlan(profile, plan) {
     st.profile = profile;
     st.plan = { ...plan, createdAt: new Date().toISOString() };
     st.lastProjectedLoss = null;
+    st.notices = []; // projection messages describe the old plan
     st.salt = {};
   });
 }
