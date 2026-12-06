@@ -48,6 +48,7 @@ Iron Form is an installable web app (PWA) with no build step and no backend. Pla
 - Muscles targeted, calorie-burn estimate, sets completed, streak, military rank, and progress toward your goal.
 - A projection of where you'll be on your target date. It blends your planned calorie deficit, your *actual* workout burn and your weigh-in trend, and **tells you when that projection changes**.
 - A "How did that feel?" rating that tunes future volume by ±5%.
+- **Typo-proof weigh-ins:** impossible readings are blocked or ignored, big jumps ask for confirmation, and any reading, including the plan's starting weight, can be corrected in place (Progress → Weigh-ins, or ✎ Fix on the home screen) without resetting the plan, workouts or streak.
 
 ## Quick start
 

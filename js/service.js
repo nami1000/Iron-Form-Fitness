@@ -2,7 +2,7 @@
 import { load, update, updateQuiet } from './store.js';
 import { assessGoal } from './engine/calc.js';
 import { avgExerciseKcalPerDay, buildSession, recoverySession, dateKey, DAY_TYPES, addDays, parseKey, dayIndex, weekSchedule } from './engine/planner.js';
-import { projection, computeStreak, projectionChange } from './engine/progress.js';
+import { projection, computeStreak, projectionChange, validWeighIns } from './engine/progress.js';
 import { fmtWeight } from './engine/units.js';
 import { planProfile, planAvoid } from './engine/injury.js';
 
@@ -22,6 +22,37 @@ export function draftPlan(profile, { startDate = dateKey(new Date()), version = 
   const ex = avgExerciseKcalPerDay(profile, plan);
   plan.assessment = assessGoal(profile, profile.goalKg, profile.targetDate, ex, new Date(startDate + 'T00:00'));
   return plan;
+}
+
+/**
+ * Correct a weigh-in (typo fix) without resetting the program. If the reading is
+ * the plan's starting weight, the baseline and food target are recalculated but
+ * the start date, schedule, workouts and streak stay as they are. A correction
+ * isn't progress, so it re-baselines the projection instead of announcing a change.
+ */
+export function correctWeight(date, kg) {
+  update((s) => {
+    s.weighIns = s.weighIns.filter((w) => w.date !== date);
+    s.weighIns.push({ date, kg });
+    if (date === s.plan.startDate) {
+      s.profile = { ...s.profile, kg };
+      const fresh = draftPlan(s.profile, { startDate: s.plan.startDate, version: s.plan.version });
+      s.plan = { ...s.plan, assessment: fresh.assessment };
+    }
+    s.lastProjectedLoss = null;
+    // messages since that day were based on the wrong number
+    s.notices = (s.notices || []).filter((n) => n.date < date);
+  });
+  refreshProjection();
+}
+
+/** The reading home calls "now": {date, kg} (the plan's start weight counts as a reading). */
+export function latestReading() {
+  const st = S();
+  const w = validWeighIns(st);
+  const last = w[w.length - 1];
+  if (!last || last.date < st.plan.startDate) return { date: st.plan.startDate, kg: st.profile.kg };
+  return last;
 }
 
 export function commitPlan(profile, plan) {

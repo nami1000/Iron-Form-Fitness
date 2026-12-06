@@ -5,7 +5,7 @@ import { S, fmtW, proj, streak } from '../service.js';
 import { weighInModal } from './home.js';
 import { muscleBars } from './summary.js';
 import { update } from '../store.js';
-import { validWeighIns, isPlausibleWeight } from '../engine/progress.js';
+import { validWeighIns, isPlausibleWeight, latestWeight } from '../engine/progress.js';
 
 function weightChart(st, p) {
   const u = st.profile.units;
@@ -76,8 +76,25 @@ export function renderProgress(root) {
       st.logs.length ? [...st.logs].reverse().slice(0, 40).map((l) => h('a', { href: `#/summary/${l.id}`, class: 'row between', style: { padding: '8px 0', borderBottom: '1px dashed var(--line)', textDecoration: 'none', color: 'inherit' } },
         h('span', {}, `${l.recovery ? '🧘' : DAY_TYPES[l.type]?.icon || '•'} ${fmtDate(l.date, { weekday: 'short', month: 'short', day: 'numeric' })}`),
         h('span', { class: 'small muted' }, `${fmtDuration(l.durationSec)} · ≈${l.kcal} kcal${l.rating ? ` · ${l.rating}` : ''}`))) : h('p', { class: 'muted small' }, 'No missions yet. Your first one is waiting on the Base screen.')),
-    st.weighIns.length ? h('div', { class: 'card flat' }, h('h3', {}, 'Weigh-ins'),
-      [...st.weighIns].sort((a, b) => b.date.localeCompare(a.date)).map((w) => h('div', { class: 'row between small', style: { padding: '4px 0' } },
-        h('span', {}, fmtDate(w.date)), h('span', {}, isPlausibleWeight(w.kg, st.profile.kg) ? null : h('span', { class: 'tag warn' }, 'ignored: looks like a typo'), fmtW(w.kg), ' ',
-          h('button', { class: 'linkbtn tiny', onclick: () => { update((x) => { x.weighIns = x.weighIns.filter((y) => y !== w && !(y.date === w.date && y.kg === w.kg)); }); renderProgress(root); } }, 'delete'))))) : null);
+    weighInList(st, root));
+}
+
+function weighInList(st, root) {
+  const rows = [...st.weighIns];
+  // the plan's starting weight is a reading too (editable without resetting the plan)
+  if (!rows.some((w) => w.date === st.plan.startDate)) rows.push({ date: st.plan.startDate, kg: st.profile.kg, start: true });
+  rows.sort((a, b) => b.date.localeCompare(a.date));
+  const reopen = () => renderProgress(root);
+  return h('div', { class: 'card flat' }, h('h3', {}, 'Weigh-ins'),
+    h('p', { class: 'tiny muted' }, 'Made a typo? Tap Edit to fix a reading. Your plan, workouts and streak stay the same.'),
+    rows.map((w) => {
+      const typo = !isPlausibleWeight(w.kg, st.profile.kg);
+      return h('div', { class: 'row between small', style: { padding: '6px 0', borderBottom: '1px dashed var(--line)' } },
+        h('span', {}, fmtDate(w.date), w.date === st.plan.startDate ? h('span', { class: 'tag' }, 'plan start') : null),
+        h('span', { class: 'row', style: { gap: '8px' } },
+          typo ? h('span', { class: 'tag warn' }, 'ignored: looks like a typo') : null,
+          h('b', {}, fmtW(w.kg)),
+          h('button', { class: typo ? 'btn small' : 'linkbtn small', onclick: () => weighInModal(reopen, { date: w.date, kg: typo ? latestWeight(st) : w.kg }) }, typo ? 'Fix' : 'Edit'),
+          w.start ? null : h('button', { class: 'linkbtn small', style: { color: 'var(--muted)' }, onclick: () => { update((x) => { x.weighIns = x.weighIns.filter((y) => y.date !== w.date); x.lastProjectedLoss = null; }); reopen(); } }, 'Delete')));
+    }));
 }

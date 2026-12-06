@@ -2,9 +2,9 @@ import { h, mount, ring, fmtDate, modal, toast } from './dom.js';
 import { Trainer } from '../trainer.js';
 import { BY_ID, ISSUE_AREAS } from '../data/exercises.js';
 import { DAY_TYPES, dateKey, addDays, parseKey, LEVELS, CATCH_UP, exclusionReason } from '../engine/planner.js';
-import { rankFor, needsWeighIn, latestWeight, isPlausibleWeight } from '../engine/progress.js';
+import { rankFor, needsWeighIn, latestWeight, isPlausibleWeight, validWeighIns } from '../engine/progress.js';
 import { fromKg, toKg, weightUnit, round } from '../engine/units.js';
-import { S, fmtW, sessionFor, todayType, streak, refreshProjection, dayPlan, thisWeek } from '../service.js';
+import { S, fmtW, sessionFor, todayType, streak, refreshProjection, dayPlan, thisWeek, correctWeight, latestReading } from '../service.js';
 import { update, updateQuiet } from '../store.js';
 import { unlockAudio } from '../music.js';
 import { dueCheckIns, answerCheckIn, PAIN_AREAS, CHECK_IN_DAYS, planProfile, planAvoid } from '../engine/injury.js';
@@ -37,26 +37,44 @@ export function exerciseRow(it, units, onClick) {
     h('div', { class: 'rx' }, rxText(it, units)));
 }
 
-export function weighInModal(onDone) {
+/**
+ * Log today's weight, or (with `edit`) correct an existing reading in place.
+ * @param {{date: string, kg: number}} [edit]
+ */
+export function weighInModal(onDone, edit = null) {
   const st = S();
   const u = st.profile.units;
-  const prev = latestWeight(st);
+  const date = edit ? edit.date : dateKey();
+  // compare against the nearest other believable reading (not the one being fixed)
+  const others = validWeighIns(st).filter((w) => w.date !== date);
+  const near = others.length ? others.reduce((b, w) => (Math.abs(parseKey(w.date) - parseKey(date)) < Math.abs(parseKey(b.date) - parseKey(date)) ? w : b)) : null;
+  const prev = edit ? (near ? near.kg : (date === st.plan.startDate ? null : st.profile.kg)) : latestWeight(st);
+  const start = edit ? edit.kg : prev;
   modal((box, close) => {
-    const inp = h('input', { type: 'number', step: '0.1', inputmode: 'decimal', value: round(fromKg(prev, u), 1) });
+    const inp = h('input', { type: 'number', step: '0.1', inputmode: 'decimal', value: round(fromKg(start, u), 1) });
     const warn = h('div', {});
     let confirmed = null; // value the user already confirmed despite the warning
     const save = (kg) => {
-      update((s) => {
-        s.weighIns = s.weighIns.filter((w) => w.date !== dateKey());
-        s.weighIns.push({ date: dateKey(), kg });
-      });
-      const { change } = refreshProjection();
       close();
-      toast(change ? change.text : 'Weight logged.', change ? 6000 : 2400);
+      if (edit || date === st.plan.startDate) {
+        correctWeight(date, kg);
+        toast(edit ? 'Weight corrected. Your plan, workouts and streak are unchanged.' : 'Weight logged.', 3500);
+      } else {
+        update((s) => {
+          s.weighIns = s.weighIns.filter((w) => w.date !== date);
+          s.weighIns.push({ date, kg });
+        });
+        const { change } = refreshProjection();
+        toast(change ? change.text : 'Weight logged.', change ? 6000 : 2400);
+      }
       onDone?.();
     };
-    box.append(h('h2', {}, 'Weekly weigh-in'),
-      h('p', { class: 'small muted' }, 'Best done first thing in the morning, after the bathroom, before eating. Same time each week. Daily numbers bounce around with water, so the trend matters, not one reading.'),
+    box.append(h('h2', {}, edit ? `Correct weight: ${fmtDate(date, { month: 'short', day: 'numeric' })}` : 'Weekly weigh-in'),
+      edit
+        ? h('p', { class: 'small muted' }, date === st.plan.startDate
+          ? 'This is your plan\'s starting weight. Fixing it updates your baseline and food target. Your start date, schedule, workouts and streak stay the same.'
+          : 'Fix a typo. Only this reading changes; your plan, workouts and streak stay the same.')
+        : h('p', { class: 'small muted' }, 'Best done first thing in the morning, after the bathroom, before eating. Same time each week. Daily numbers bounce around with water, so the trend matters, not one reading.'),
       h('div', { class: 'field' }, h('label', {}, `Weight (${weightUnit(u)})`), inp), warn,
       h('button', {
         class: 'btn block', onclick: () => {
@@ -65,18 +83,18 @@ export function weighInModal(onDone) {
           const kg = toKg(v, u);
           const W = (x) => `${round(fromKg(x, u), 1)} ${weightUnit(u)}`;
           if (!isPlausibleWeight(kg)) {
-            mount(warn, h('div', { class: 'card danger' }, h('p', { class: 'small' }, `${W(kg)} doesn't look right. Please check the number${guess(kg, prev, u)}.`)));
+            mount(warn, h('div', { class: 'card danger' }, h('p', { class: 'small' }, `${W(kg)} doesn't look right. Please check the number${prev ? guess(kg, prev, u) : ''}.`)));
             return;
           }
-          const diff = Math.abs(kg - prev) / prev;
+          const diff = prev ? Math.abs(kg - prev) / prev : 0;
           if (diff > 0.05 && confirmed !== v) {
             confirmed = v;
-            mount(warn, h('div', { class: 'card alert' }, h('p', { class: 'small' }, `That's ${W(Math.abs(kg - prev))} ${kg > prev ? 'more' : 'less'} than your last reading (${W(prev)})${guess(kg, prev, u)}. Tap Log weight again if it's correct.`)));
+            mount(warn, h('div', { class: 'card alert' }, h('p', { class: 'small' }, `That's ${W(Math.abs(kg - prev))} ${kg > prev ? 'more' : 'less'} than your ${edit ? 'nearest other' : 'last'} reading (${W(prev)})${guess(kg, prev, u)}. Tap ${edit ? 'Save' : 'Log weight'} again if it's correct.`)));
             return;
           }
           save(kg);
         },
-      }, 'Log weight'));
+      }, edit ? 'Save correction' : 'Log weight'));
   });
 }
 
@@ -184,7 +202,7 @@ export function renderHome(root) {
       h('div', { class: 'grow' },
         h('h3', {}, 'Mission objective'),
         h('div', {}, `Lose ${fmtW(a.goalKg)} by ${fmtDate(st.plan.targetDate)}`),
-        h('div', { class: 'small muted' }, `Lost so far: ${fmtW(Math.max(0, p.lost))} · Now ${fmtW(p.current)}`),
+        h('div', { class: 'small muted' }, `Lost so far: ${fmtW(Math.max(0, p.lost))} · Now ${fmtW(p.current)} `, h('button', { class: 'linkbtn small', 'aria-label': 'Fix current weight', onclick: () => weighInModal(() => renderHome(root), latestReading()) }, '✎ Fix')),
         h('div', { class: 'small' }, `Projected by deadline: −${fmtW(Math.max(0, p.projectedLoss))} `, h('span', { class: `tag ${statusTxt[1]}` }, statusTxt[0])),
         h('div', { class: 'tiny muted' }, `${p.daysLeft} days left · Food target ${a.calorieTarget} kcal/day`))),
     needsWeighIn(st) ? h('button', { class: 'btn dark block', style: { marginTop: '12px' }, onclick: () => weighInModal(() => renderHome(root)) }, '⚖ Time for your weekly weigh-in') : null);
