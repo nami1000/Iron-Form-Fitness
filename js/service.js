@@ -5,6 +5,9 @@ import { avgExerciseKcalPerDay, buildSession, recoverySession, dateKey, DAY_TYPE
 import { projection, computeStreak, projectionChange, validWeighIns } from './engine/progress.js';
 import { fmtWeight } from './engine/units.js';
 import { planProfile, planAvoid } from './engine/injury.js';
+import { stepStatus, stepAdjustment, DEFAULT_STEP_GOAL } from './engine/steps.js';
+import { catchUpAllowed, effectiveLevel } from './engine/planner.js';
+import { latestWeight } from './engine/progress.js';
 
 export const S = () => load();
 
@@ -88,16 +91,40 @@ export function dayPlan(date, today = new Date()) {
   return ws.days.find((d) => d.key === dateKey(date));
 }
 
+/** Today's steps vs goal and the resulting workout adjustment (boost / ease / none). */
+export function stepInfo(now = new Date()) {
+  const st = S();
+  const steps = { goal: DEFAULT_STEP_GOAL, days: {}, ...(st.steps || {}) };
+  const status = stepStatus(steps, now);
+  const { profile } = planInputs();
+  const adj = stepAdjustment(status, { level: effectiveLevel(profile), safe: catchUpAllowed(profile, st.logs, now), kg: latestWeight(st) });
+  return { status, adj, goal: steps.goal };
+}
+
+/** Save a day's steps (and optionally total calories burned). */
+export function recordSteps(key, { steps, kcal, source = 'manual' }) {
+  update((s) => {
+    s.steps = { goal: DEFAULT_STEP_GOAL, days: {}, ...(s.steps || {}) };
+    const prev = s.steps.days[key] || {};
+    s.steps.days[key] = { ...prev, ...(steps != null ? { steps } : {}), ...(kcal != null ? { kcal } : {}), source, at: Date.now() };
+    // keep ~120 days
+    const keys = Object.keys(s.steps.days).sort();
+    for (const k of keys.slice(0, Math.max(0, keys.length - 120))) delete s.steps.days[k];
+  });
+}
+
 export function sessionFor(date = new Date(), opts = {}) {
   const st = S();
   const key = dateKey(date);
   const { profile, avoid } = planInputs();
   if (opts.recovery) return recoverySession(profile, st.plan, date, avoid);
   const planned = dayPlan(date);
+  const isToday = key === dateKey(new Date());
   return buildSession(profile, st.plan, date, {
     avoid, intensity: st.intensity, salt: st.salt[key] || '',
     typeOverride: opts.type || st.salt[`${key}:type`] || planned.type,
     catchUp: !!planned.catchUp,
+    stepAdjust: isToday ? stepInfo().adj : null,
   });
 }
 

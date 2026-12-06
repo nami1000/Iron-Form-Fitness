@@ -372,3 +372,92 @@ test('no projection notice from impossible numbers; rebuild clears old notices',
   assert.equal(projectionChange(-540.6, { projectedLoss: 1.5, current: 60.2, adherence: 1 }, fmt), null);
   assert.ok(projectionChange(0.9, { projectedLoss: 1.5, current: 60.2, adherence: 1 }, fmt));
 });
+
+// ───── steps → intensity (never longer) ─────
+test('every session fits the chosen minutes exactly (catch-up may add its 10 min)', async () => {
+  const { stepAdjustment } = await import('../js/engine/steps.js');
+  for (const minutes of [10, 20, 30, 45, 60]) for (const level of [1, 2, 3]) for (let d = 0; d < 7; d += 1) {
+    const p = { ...base, minutes, level };
+    for (const adj of [null, { mode: 'boost', level }, { mode: 'ease', level: 1 }]) {
+      const s = buildSession(p, plan, addDays(parseKey(plan.startDate), d), { stepAdjust: adj });
+      if (s.type === 'rest') continue;
+      assert.ok(sessionSeconds(s) <= minutes * 60, `${s.type} ${minutes}m L${level} ${adj?.mode}: ${(sessionSeconds(s) / 60).toFixed(2)} min`);
+      const c = buildSession(p, plan, addDays(parseKey(plan.startDate), d), { stepAdjust: adj, catchUp: true });
+      assert.ok(sessionSeconds(c) <= (minutes + 10) * 60, 'catch-up limit');
+    }
+  }
+  void stepAdjustment;
+});
+
+test('a step boost burns more in the same time; an ease burns less', () => {
+  let more = 0; let total = 0;
+  for (let d = 0; d < 7; d += 1) {
+    const date = addDays(parseKey(plan.startDate), d);
+    const n = buildSession(base, plan, date);
+    if (n.type === 'rest' || n.type === 'yoga') continue;
+    const b = buildSession(base, plan, date, { stepAdjust: { mode: 'boost', level: 2 } });
+    const e = buildSession(base, plan, date, { stepAdjust: { mode: 'ease', level: 1 } });
+    total += 1; if (b.kcal > n.kcal) more += 1;
+    assert.ok(e.kcal <= n.kcal + 2, `${n.type} ease ${e.kcal} vs ${n.kcal}`);
+    const restB = b.items.filter((i) => i.phase === 'main' && i.sets > 1).map((i) => i.rest);
+    for (const r of restB) assert.ok(r >= 15 && r <= 30, `rest ${r}`);
+  }
+  assert.ok(more >= total - 1, `boost burned more on ${more}/${total} days`);
+});
+
+test('boosted sessions still respect problem areas and level', () => {
+  const p = { ...base, level: 1, issues: ['knee', 'shoulder'] };
+  for (let d = 0; d < 14; d += 1) {
+    const s = buildSession(p, plan, addDays(parseKey(plan.startDate), d), { stepAdjust: { mode: 'boost', level: 1 } });
+    for (const it of s.items) {
+      const ex = BY_ID[it.exId];
+      assert.ok((ex.stress.knee || 0) < 2 && (ex.stress.shoulder || 0) < 2 && !ex.impact && ex.lv[0] <= 1, it.exId);
+    }
+  }
+});
+
+test('step status: yesterday vs today pace, ahead, unknown', async () => {
+  const { stepStatus, stepAdjustment } = await import('../js/engine/steps.js');
+  const now = new Date(2026, 11, 8, 18, 0); // 6 pm
+  const days = (y, t) => ({ ...(y != null ? { '2026-12-07': { steps: y } } : {}), ...(t != null ? { '2026-12-08': { steps: t } } : {}) });
+  // 6 pm = 11/15 of the waking day → expected ≈ 7,333
+  let s = stepStatus({ goal: 10000, days: days(9800, 3000) }, now);
+  assert.equal(s.basis, 'today'); assert.ok(Math.abs(s.short - 0.4333) < 0.01);
+  assert.equal(stepAdjustment(s, { level: 2 }).mode, 'boost');
+  assert.equal(stepAdjustment(s, { level: 2 }).level, 2);
+  assert.equal(stepAdjustment(s, { level: 1 }).level, 1, 'beginners capped at level 1');
+  s = stepStatus({ goal: 10000, days: days(4000, null) }, now);
+  assert.equal(s.basis, 'yesterday'); assert.equal(stepAdjustment(s, { level: 3 }).level, 3); // 60% short
+  s = stepStatus({ goal: 10000, days: days(13500, 7000) }, now); // big yesterday, on pace today
+  assert.equal(stepAdjustment(s, { level: 3 }).mode, 'ease');
+  s = stepStatus({ goal: 10000, days: days(9500, 7200) }, now);
+  assert.equal(stepAdjustment(s, { level: 3 }).mode, 'none');
+  s = stepStatus({ goal: 10000, days: days(null, 500) }, new Date(2026, 11, 8, 8, 0)); // early morning: today ignored
+  assert.equal(stepAdjustment(s).mode, 'none');
+  assert.equal(stepAdjustment(stepStatus({ goal: 10000, days: {} }, now)).mode, 'none');
+  // custom goal
+  s = stepStatus({ goal: 6000, days: days(6200, null) }, now);
+  assert.equal(stepAdjustment(s, { level: 2 }).mode, 'none');
+});
+
+test('no step boost when it is not safe', async () => {
+  const { stepStatus, stepAdjustment } = await import('../js/engine/steps.js');
+  const s = stepStatus({ goal: 10000, days: { '2026-12-07': { steps: 2000 } } }, new Date(2026, 11, 8, 9, 0));
+  const a = stepAdjustment(s, { level: 3, safe: { ok: false, why: 'you reported discomfort in the last 3 days' } });
+  assert.equal(a.mode, 'none'); assert.ok(a.blocked); assert.match(a.reason, /discomfort/);
+});
+
+test('projection uses real calories burned (Fitbit) when 3+ days are available', async () => {
+  const { projection } = await import('../js/engine/progress.js');
+  const profile = { ...base, kg: 60 };
+  const a = assessGoal(profile, 1.5, parseKey('2027-01-09'), 100, parseKey('2026-12-06'));
+  const mk = (kcal) => ({ profile, weighIns: [], logs: [], plan: { ...plan, startDate: '2026-12-06', targetDate: '2027-01-09', assessment: a },
+    steps: { goal: 10000, days: { '2026-12-07': { kcal }, '2026-12-08': { kcal }, '2026-12-09': { kcal } } } });
+  const now = parseKey('2026-12-10');
+  const low = projection(mk(a.calorieTarget + 100), now);
+  const high = projection(mk(a.calorieTarget + 700), now);
+  assert.ok(low.measuredBurn && high.measuredBurn);
+  assert.ok(high.projectedLoss > low.projectedLoss);
+  const est = projection({ ...mk(0), steps: { goal: 10000, days: {} } }, now);
+  assert.equal(est.measuredBurn, null);
+});

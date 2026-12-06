@@ -11,6 +11,7 @@ const DEFAULTS = () => ({
   usedPep: [],
   avoid: [],
   injuries: [],
+  steps: { goal: 10000, days: {} }, // days[YYYY-MM-DD] = { steps, kcal?, source: 'manual' | 'fitbit' }
   intensity: 1,
   lastProjectedLoss: null,
   notices: [],

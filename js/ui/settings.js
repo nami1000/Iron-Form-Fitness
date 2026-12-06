@@ -5,9 +5,47 @@ import { COACHES, Voice, loadVoices, englishVoices, unlockAudio } from '../voice
 import { S } from '../service.js';
 import { update, exportJSON, importJSON, resetAll, cloudStatus } from '../store.js';
 import { musicPicker } from './musicpicker.js';
+import { DEFAULT_STEP_GOAL } from '../engine/steps.js';
+import { fitbitStatus, connect, disconnect, hasToken, DISCLOSURE } from '../fitbit.js';
+import { CONFIG } from '../config.js';
+import { moveLink } from '../migrate.js';
 import { activeInjuries, answerCheckIn } from '../engine/injury.js';
 import { areaNames, pausedBy } from './home.js';
 import { fmtDate } from './dom.js';
+
+function stepsSettings(redraw) {
+  const st = S();
+  const goal = st.steps?.goal || DEFAULT_STEP_GOAL;
+  const fb = fitbitStatus();
+  const inp = h('input', { type: 'number', inputmode: 'numeric', min: 1000, max: 30000, step: 500, value: goal });
+  return h('div', { class: 'card' }, h('h3', {}, '👣 Steps & Fitbit'),
+    h('div', { class: 'field' }, h('label', {}, 'Daily step goal'),
+      h('div', { class: 'row', style: { flexWrap: 'nowrap' } }, h('div', { class: 'grow' }, inp),
+        h('button', { class: 'btn dark small', onclick: () => {
+          const v = Math.round(+inp.value);
+          if (!(v >= 1000 && v <= 30000)) { toast('Pick a goal between 1,000 and 30,000 steps.'); return; }
+          update((x) => { x.steps = { days: {}, ...(x.steps || {}), goal: v }; });
+          toast(`Step goal set to ${v.toLocaleString()} a day.`); redraw();
+        } }, 'Save'))),
+    h('p', { class: 'tiny muted' }, 'Short of this goal → today\'s workout gets harder (shorter rests, more reps, higher-calorie moves) but never longer than your chosen minutes. Well ahead → it gets lighter. Boosts are skipped after a pain report, a "Too hard" rating or a flagged health check.'),
+    h('hr'),
+    h('h3', {}, 'Fitbit (Google Health)'),
+    h('p', { class: 'small muted' }, DISCLOSURE),
+    fb.available
+      ? h('div', { class: 'row' },
+        h('button', { class: 'btn small', onclick: async () => { try { await connect(); toast('Connected. Use "Sync Fitbit" on the home screen.'); } catch (e) { toast(e.message, 5000); } redraw(); } }, hasToken() ? '✓ Connected (this session)' : 'Connect Fitbit'),
+        hasToken() ? h('button', { class: 'btn ghost small', onclick: () => { disconnect(); toast('Disconnected and access revoked.'); redraw(); } }, 'Disconnect') : null)
+      : h('p', { class: 'small' }, `ℹ️ ${fb.why}`),
+    h('p', { class: 'tiny muted', style: { marginTop: '6px' } }, 'You can also remove access any time in your Google Account → Security → Third-party connections.'));
+}
+
+function moveCard() {
+  if (!window.claude?.use || !CONFIG.siteUrl) return null;
+  return h('div', { class: 'card good' }, h('h3', {}, '🚚 Move to the standalone site'),
+    h('p', { class: 'small' }, 'Fitbit sync works on the standalone Iron Form site. One tap opens it with all your data (profile, plan, workouts, weigh-ins, streak, pain reports). The data travels inside the link on this device only and is never sent to a server.'),
+    h('a', { class: 'btn block', href: moveLink(CONFIG.siteUrl, S()), target: '_blank', rel: 'noopener' }, 'Open the new site with my data'),
+    h('p', { class: 'tiny muted', style: { marginTop: '6px' } }, `${CONFIG.siteUrl}. This copy keeps working too, but changes won't sync between the two.`));
+}
 
 export function renderSettings(root) {
   const st = S();
@@ -29,6 +67,8 @@ export function renderSettings(root) {
         toggle('Count reps out loud', 'countReps'), toggle('Countdown beeps', 'beeps')),
       h('div', { class: 'card' }, h('h3', {}, 'Workout music'),
         musicPicker(S().settings, (patch) => update((x) => { Object.assign(x.settings, patch); }), () => { const y = window.scrollY; draw(); window.scrollTo(0, y); })),
+      stepsSettings(draw),
+      moveCard(),
       h('div', { class: 'card' }, h('h3', {}, 'Rest between sets'),
         h('div', { class: 'chips' }, [20, 30, 45, 60].map((sec) => h('button', {
           class: `chip ${(st.profile.restSec || 30) === sec ? 'on' : ''}`,

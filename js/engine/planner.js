@@ -13,6 +13,7 @@
 
 import { EXERCISES, BY_ID } from '../data/exercises.js';
 import { metKcal, pickDumbbell, DAY_MS } from './calc.js';
+import { applyToProgression } from './steps.js';
 
 export const LEVELS = { 1: 'Beginner', 2: 'Intermediate', 3: 'Advanced' };
 const IMPACT_BLOCKERS = ['knee', 'ankle', 'hip', 'back'];
@@ -142,8 +143,8 @@ function makeItem(ex, profile, prog, phase, opts = {}) {
   const scale = phase === 'main' ? prog.factor : 1;
   const item = {
     exId: ex.id, phase, mode: ex.mode, uni: !!ex.uni, sets,
-    rest: opts.rest ?? (phase === 'main' ? restBase : 0),
-    restAfter: opts.restAfter ?? (phase === 'main' ? 20 : 5),
+    rest: opts.rest ?? (phase === 'main' ? Math.max(15, Math.round(restBase * (prog.restScale || 1))) : 0),
+    restAfter: opts.restAfter ?? (phase === 'main' ? Math.max(10, Math.round(20 * (prog.restScale || 1))) : 5),
     cautions: cautions(ex, profile),
   };
   if (ex.mode === 'reps') {
@@ -281,7 +282,7 @@ function strengthMain(profile, pool, r, prog, seconds, type, finisher = false) {
   for (const reg of PATTERNS[type]) {
     const cand = byRegion(reg);
     // favour focus areas, loaded moves, and muscles not yet trained this session (balance push/pull)
-    const ex = pick(cand, r, (e) => fs(e) + (e.equip.includes('dumbbells') ? 0.4 : 0)
+    const ex = pick(cand, r, (e) => fs(e) + (e.equip.includes('dumbbells') ? 0.4 : 0) + (prog.metBonus || 0) * (e.met - 4)
       + 0.7 * e.muscles.filter((m) => !covered.has(m)).length - (e.muscles.length ? 0.35 * e.muscles.length : 0), used);
     if (!ex) continue;
     const it = makeItem(ex, profile, prog, 'main');
@@ -305,7 +306,7 @@ function strengthMain(profile, pool, r, prog, seconds, type, finisher = false) {
   // cardio finisher when cardio is a focus
   if (wantFinisher) {
     const cardio = pool.filter((e) => e.cat === 'cardio' && e.mode === 'time');
-    const [w, rest] = INTERVALS[effectiveLevel(profile) - 1];
+    const [w, rest] = scaledInterval(INTERVALS[effectiveLevel(profile) - 1], prog);
     const fin = [];
     for (let k = 0; k < 2; k += 1) { const e = pick(cardio, r, () => 0, new Set(fin.map((x) => x.id))); if (e) fin.push(e); }
     for (let round = 1; round <= 2; round += 1) {
@@ -313,6 +314,13 @@ function strengthMain(profile, pool, r, prog, seconds, type, finisher = false) {
     }
   }
   return items;
+}
+
+/** Shorter rests turn into longer work within the same round length (boost), or vice versa (ease). */
+function scaledInterval([w, rest], prog) {
+  const rs = prog.restScale || 1;
+  const newRest = Math.max(10, Math.round((rest * rs) / 5) * 5);
+  return [Math.max(20, w + (rest - newRest)), newRest];
 }
 
 function intervalMain(profile, pool, r, prog, seconds, kind) {
@@ -323,13 +331,13 @@ function intervalMain(profile, pool, r, prog, seconds, kind) {
     const items = []; let t = 0; let i = 0;
     while (t < seconds - 30 && moves.length) {
       const e = moves[i % moves.length];
-      const it = makeItem(e, profile, prog, 'main', { sets: 1, secs: Math.round(60 * Math.min(1.25, prog.factor)), restAfter: 15, label: `Song ${Math.floor(i / moves.length) + 1}` });
+      const it = makeItem(e, profile, prog, 'main', { sets: 1, secs: Math.round(60 * Math.min(1.25, prog.factor)), restAfter: Math.max(8, Math.round(15 * (prog.restScale || 1))), label: `Song ${Math.floor(i / moves.length) + 1}` });
       items.push(it); t += itemSeconds(it); i += 1;
     }
     return items;
   }
   // cardio intervals: circuits of 4–5 moves (cardio + core holds)
-  const [w, rest] = INTERVALS[lv - 1];
+  const [w, rest] = scaledInterval(INTERVALS[lv - 1], prog);
   const cardio = pool.filter((e) => e.cat === 'cardio' && e.mode === 'time');
   const core = pool.filter((e) => e.cat === 'core');
   const circuit = []; const used = new Set();
@@ -490,9 +498,11 @@ export function weekSchedule(profile, plan, logs, date) {
  * Build the session for a date. Deterministic for (plan, date, seedSalt) so the
  * same day always shows the same workout; `salt` lets the user reshuffle.
  */
-export function buildSession(profile, plan, date, { avoid = [], intensity = 1, salt = '', typeOverride, catchUp = false } = {}) {
+export function buildSession(profile, plan, date, { avoid = [], intensity = 1, salt = '', typeOverride, catchUp = false, stepAdjust = null } = {}) {
   const type = typeOverride || dayType(plan, date);
-  const prog = progression(plan, date, intensity);
+  // steps: boost (short) / ease (ahead); yoga & recovery days are never boosted
+  const adj = type === 'yoga' ? null : stepAdjust;
+  const prog = applyToProgression(progression(plan, date, intensity), adj);
   // Catch-up sessions (after missed workouts): up to +10 min and +10% volume,
   // never above the 1.5× progression ceiling, and still inside every safety filter.
   if (catchUp) prog.factor = Math.min(1.5, prog.factor * CATCH_UP.volume);
@@ -509,7 +519,7 @@ export function buildSession(profile, plan, date, { avoid = [], intensity = 1, s
   const kind = DAY_TYPES[type].kind;
   const warm = warmup(profile, pool, r, prog, warmSec, type);
   let main;
-  if (kind === 'strength') main = strengthMain(profile, pool, r, prog, mainSec, type, catchUp);
+  if (kind === 'strength') main = strengthMain(profile, pool, r, prog, mainSec, type, catchUp || adj?.mode === 'boost');
   else if (kind === 'yoga') main = yogaMain(profile, pool, r, prog, mainSec);
   else main = intervalMain(profile, pool, r, prog, mainSec, kind);
   const cool = type === 'yoga' ? [] : cooldown(profile, pool, r, prog, coolSec, main);
@@ -517,10 +527,26 @@ export function buildSession(profile, plan, date, { avoid = [], intensity = 1, s
     const sav = pool.find((e) => e.id === 'savasana');
     if (sav) cool.push(makeItem(sav, profile, prog, 'cooldown', { restAfter: 0 }));
   }
-  const session = { type, date: dateKey(date), items: [...warm, ...main, ...cool], prog, catchUp };
+  const session = { type, date: dateKey(date), items: [...warm, ...main, ...cool], prog, catchUp, stepAdjust: adj };
+  trimToFit(session, total); // never longer than the chosen minutes (+ catch-up time if any)
   session.seconds = sessionSeconds(session);
   session.kcal = estimateKcal(session, profile.kg);
   return session;
+}
+
+/** Remove sets / extra items until the session fits the time limit (seconds). */
+export function trimToFit(session, limit) {
+  const items = session.items;
+  for (let guard = 0; guard < 60 && sessionSeconds(session) > limit; guard += 1) {
+    const main = items.filter((it) => it.phase === 'main');
+    const multi = main.filter((it) => it.sets > 1).sort((a, b) => b.sets - a.sets);
+    if (multi.length) { multi[0].sets -= 1; continue; }
+    const fin = items.map((it, i) => ({ it, i })).filter(({ it }) => (it.label || '').startsWith('Finisher')).pop();
+    if (fin) { items.splice(fin.i, 1); continue; }
+    const extra = ['cooldown', 'warmup', 'main'].map((ph) => items.map((it, i) => ({ it, i })).filter(({ it }) => it.phase === ph)).find((l) => l.length > (l[0]?.it.phase === 'main' ? 2 : 1));
+    if (!extra) break;
+    items.splice(extra[extra.length - 1].i, 1);
+  }
 }
 
 /** Optional recovery routine offered on rest days. */

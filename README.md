@@ -48,6 +48,8 @@ Iron Form is an installable web app (PWA) with no build step and no backend. Pla
 - Muscles targeted, calorie-burn estimate, sets completed, streak, military rank, and progress toward your goal.
 - A projection of where you'll be on your target date. It blends your planned calorie deficit, your *actual* workout burn and your weigh-in trend, and **tells you when that projection changes**.
 - A "How did that feel?" rating that tunes future volume by ±5%.
+- **Steps shape the workout (never its length).** Daily step goal (default 10,000, changeable in Settings). Short on steps, judged by yesterday's total or today's pace, whichever is further behind, boosts the session: shorter rests, more reps, higher-calorie moves and a cardio finisher, all within your chosen minutes. Well ahead eases it. Steps come from Fitbit (read-only) or can be typed in.
+- **Real calories:** with Fitbit connected, the projection uses your actual daily calories burned instead of an estimate.
 - **Typo-proof weigh-ins:** impossible readings are blocked or ignored, big jumps ask for confirmation, and any reading, including the plan's starting weight, can be corrected in place (Progress → Weigh-ins, or ✎ Fix on the home screen) without resetting the plan, workouts or streak.
 
 ## Quick start
@@ -62,6 +64,22 @@ npm test           # runs the engine test suite
 ```
 
 Any static file server works too (for example `python3 -m http.server`). To use it on your phone, host the folder on any static host (GitHub Pages, Netlify, …). Then, in your phone's browser, choose **Add to Home Screen** to install it.
+
+## Fitbit (Google Health API) setup
+
+Fitbit data now comes through Google's **Google Health API** (the legacy Fitbit Web API was turned off on Nov 2, 2026). Iron Form asks for one **read-only** permission, `googlehealth.activity_and_fitness.readonly` (steps and calories). It never accesses sleep, heart rate, weight or location.
+
+**Security model:** Google's own sign-in screen; a short-lived (~1 hour) access token kept in memory only; no client secret, no refresh token, nothing sensitive in this repo. The numbers stay on your device. Revoke any time in *Google Account → Security → Third-party connections*.
+
+1. **Host the app** (Fitbit sync can't run inside Claude's viewer): repo *Settings → Pages → Build and deployment → Deploy from a branch → `main` / `(root)` → Save*. The site appears at `https://nami1000.github.io/Iron-Form-Fitness/`.
+2. **Google Cloud project:** at [console.cloud.google.com](https://console.cloud.google.com) create a project (e.g. "Iron Form").
+3. **Enable the API:** *APIs & Services → Library →* search **Google Health API** *→ Enable*.
+4. **Consent screen** (*Google Auth Platform*): app name "Iron Form", your email as support/developer contact, audience **External**. Leave publishing status on **Testing**. Under *Audience → Test users*, add the Google account your Fitbit uses.
+5. **Scope:** *Data access → Add or remove scopes →* `.../auth/googlehealth.activity_and_fitness.readonly` *→ Update → Save*.
+6. **OAuth client:** *Clients → Create client → Web application*. *Authorized JavaScript origins:* `https://nami1000.github.io`. Create, then copy the **Client ID**.
+7. Put the Client ID in [`js/config.js`](js/config.js) (`googleClientId`). A client ID is public by design; it is not a secret.
+
+Notes: an unverified app in Testing mode is limited to 100 named test users. Opening the app to the public later requires Google's app verification and a third-party security assessment, because Google Health scopes are restricted.
 
 ## How to use it
 
@@ -106,6 +124,10 @@ js/engine/planner.js    Safety filter, weekly schedule, session builder, progres
 js/engine/progress.js   Streaks, ranks, weight trend, projection
 js/engine/pep.js        Unique 30-second pep-talk generator
 js/engine/injury.js     Pain reports, area protection and 2-weekly check-ins
+js/engine/steps.js      Step goal → workout boost / ease (never longer)
+js/fitbit.js            Google Health API sync (read-only steps & calories)
+js/migrate.js           One-tap move from the Claude-hosted copy
+js/config.js            Public config (Google client ID, site URL)
 js/engine/units.js      Unit conversion (metric internally)
 js/ui/*.js              Screens: onboarding, home, player, summary, progress, library, settings
 tests/engine.test.mjs   Engine test suite (node:test)
@@ -121,7 +143,7 @@ sw.js, manifest.webmanifest   Offline support & installability
 npm test
 ```
 
-The 39 tests cover: unit conversions, the BMR formula, goal assessment (comfortable / ambitious / unrealistic, minimum calories, healthy-BMI floor), dumbbell safety caps, **one test per problem area** confirming no loading exercise is ever scheduled across 4 weeks, no jumping for knee issues or beginners, the health-readiness cap, the equipment filter, the pain-report filter, session length for every level and duration, rest days, streak rules, weight-trend projection, projection-change notices, cool-down muscle coverage (92% of trained volume across 120 generated sessions), 30-second rest, the adaptive week (missed days rescheduled, rest days reused only when safe, no back-to-back same-muscle days, hard-day caps), catch-up session limits, pain-report text analysis, the reported area being protected across future weeks, the 14-day check-in cycle, and that 300 consecutive pep talks are all unique.
+The tests cover: unit conversions, the BMR formula, goal assessment (comfortable / ambitious / unrealistic, minimum calories, healthy-BMI floor), dumbbell safety caps, **one test per problem area** confirming no loading exercise is ever scheduled across 4 weeks, no jumping for knee issues or beginners, the health-readiness cap, the equipment filter, the pain-report filter, session length for every level and duration, rest days, streak rules, weight-trend projection, projection-change notices, cool-down muscle coverage (92% of trained volume across 120 generated sessions), 30-second rest, the adaptive week (missed days rescheduled, rest days reused only when safe, no back-to-back same-muscle days, hard-day caps), catch-up session limits, pain-report text analysis, the reported area being protected across future weeks, the 14-day check-in cycle, typo weigh-ins, every session fitting the chosen minutes, step boosts burning more in the same time (and still respecting problem areas, level and safety blocks), step-pace rules, real-calorie projections, and that 300 consecutive pep talks are all unique.
 
 For visual checks, run `npm start` and open `/dev/gallery.html` (every pose) or `/dev/sides.html` (one-sided moves, both sides).
 

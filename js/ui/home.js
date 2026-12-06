@@ -4,7 +4,8 @@ import { BY_ID, ISSUE_AREAS } from '../data/exercises.js';
 import { DAY_TYPES, dateKey, addDays, parseKey, LEVELS, CATCH_UP, exclusionReason } from '../engine/planner.js';
 import { rankFor, needsWeighIn, latestWeight, isPlausibleWeight, validWeighIns } from '../engine/progress.js';
 import { fromKg, toKg, weightUnit, round } from '../engine/units.js';
-import { S, fmtW, sessionFor, todayType, streak, refreshProjection, dayPlan, thisWeek, correctWeight, latestReading } from '../service.js';
+import { S, fmtW, sessionFor, todayType, streak, refreshProjection, dayPlan, thisWeek, correctWeight, latestReading, stepInfo, recordSteps } from '../service.js';
+import { fitbitStatus, fetchDaily } from '../fitbit.js';
 import { update, updateQuiet } from '../store.js';
 import { unlockAudio } from '../music.js';
 import { dueCheckIns, answerCheckIn, PAIN_AREAS, CHECK_IN_DAYS, planProfile, planAvoid } from '../engine/injury.js';
@@ -176,7 +177,8 @@ export function renderHome(root) {
       h('button', { class: 'linkbtn small', onclick: () => pickType() }, 'Change')),
       h('h2', {}, `${info.icon} ${info.label}`),
       h('div', { class: 'row' }, h('span', { class: 'badge' }, `⏱ ${Math.round(sess.seconds / 60)} min`), h('span', { class: 'badge' }, `🔥 ≈${sess.kcal} kcal`), h('span', { class: 'badge' }, `${main.length} drills`),
-        sess.catchUp ? h('span', { class: 'badge fire' }, `⚡ Catch-up +${CATCH_UP.minutes} min`) : null),
+        sess.catchUp ? h('span', { class: 'badge fire' }, `⚡ Catch-up +${CATCH_UP.minutes} min`) : null,
+        stepBadge(sess.stepAdjust)),
       h('p', { class: 'small muted', style: { marginTop: '8px' } }, [...new Set(main.map((i) => BY_ID[i.exId].name))].slice(0, 6).join(' · ')),
       h('a', { class: 'btn big block', href: '#/session' }, '▶ Start mission'));
   }
@@ -234,8 +236,67 @@ export function renderHome(root) {
     h('div', { class: 'tiny muted', style: { textAlign: 'right' } }, 'BEST', h('br'), h('b', { style: { fontSize: '1.2rem' } }, Math.max(s, st.bestStreak))));
   // 2-week pain check-ins
   const checkIns = dueCheckIns(st.injuries || []).map((j) => checkInCard(j, () => renderHome(root)));
-  mount(root, header, ...checkIns, streakCard, ...notices, todayCard, goalCard, week, rankCard,
+  mount(root, header, ...checkIns, streakCard, ...notices, todayCard, stepsCard(() => renderHome(root)), goalCard, week, rankCard,
     h('p', { class: 'tiny muted center' }, `${LEVELS[st.profile.level]} · ${st.profile.minutes} min · ${st.profile.daysPerWeek} days/week · plan started ${fmtDate(st.plan.startDate)}`));
+}
+
+export function stepBadge(adj) {
+  if (!adj || adj.mode === 'none') return null;
+  return adj.mode === 'boost'
+    ? h('span', { class: 'badge fire', title: adj.reason }, `👣 Boosted ${adj.level}/3 (steps)`)
+    : h('span', { class: 'badge', title: adj.reason }, '👣 Eased (steps ahead)');
+}
+
+/** Home card: steps today/yesterday vs goal, what it does to today's workout, sync / enter. */
+export function stepsCard(onChange) {
+  const { status, adj, goal } = stepInfo();
+  const fb = fitbitStatus();
+  const n = (x) => (x == null ? '—' : Math.round(x).toLocaleString());
+  const pct = status.today != null ? Math.min(1, status.today / goal) : 0;
+  const icon = { boost: '⚡', ease: '🌿', none: adj.blocked ? '⛔' : '✅' }[adj.mode];
+  const sync = async (btn) => {
+    btn.disabled = true; btn.textContent = 'Syncing…';
+    try {
+      const days = await fetchDaily(3);
+      for (const [k, v] of Object.entries(days)) recordSteps(k, { ...v, source: 'fitbit' });
+      toast(`Synced ${Object.keys(days).length} days from Fitbit.`);
+    } catch (e) { toast(e.message, 5000); }
+    onChange?.();
+  };
+  const lastSync = Object.values(S().steps?.days || {}).filter((d) => d.source === 'fitbit').reduce((m, d) => Math.max(m, d.at || 0), 0);
+  return h('div', { class: 'card' },
+    h('div', { class: 'row between' }, h('h3', {}, '👣 Steps'), h('span', { class: 'tiny muted' }, `Goal ${n(goal)}/day`)),
+    h('div', { class: 'grid2' },
+      h('div', {}, h('div', { class: 'tiny muted' }, 'TODAY'), h('b', { style: { fontSize: '1.3rem' } }, n(status.today)),
+        status.frac >= 0.25 && status.frac < 1 ? h('div', { class: 'tiny muted' }, `On pace: ${n(status.expected)} by now`) : null),
+      h('div', {}, h('div', { class: 'tiny muted' }, 'YESTERDAY'), h('b', { style: { fontSize: '1.3rem' } }, n(status.yesterday)),
+        status.yesterday != null ? h('div', { class: 'tiny muted' }, status.yesterday >= goal ? 'Goal met ✓' : `${n(goal - status.yesterday)} short`) : null)),
+    h('div', { class: 'progressbar', style: { margin: '10px 0' } }, h('i', { style: { width: `${pct * 100}%` } })),
+    h('p', { class: 'small' }, `${icon} ${status.known ? adj.reason : 'Add your steps to let them shape today\'s workout. Short on steps → a harder session in the same time; well ahead → a lighter one.'}`),
+    h('div', { class: 'row' },
+      fb.available ? h('button', { class: 'btn small', onclick: (e) => sync(e.currentTarget) }, '🔄 Sync Fitbit') : null,
+      h('button', { class: `btn ${fb.available ? 'ghost' : 'dark'} small`, onclick: () => stepsModal(onChange) }, '✎ Enter steps')),
+    lastSync ? h('p', { class: 'tiny muted', style: { marginTop: '6px' } }, `Last Fitbit sync ${new Date(lastSync).toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' })}`) : null);
+}
+
+export function stepsModal(onDone) {
+  const st = S();
+  const days = st.steps?.days || {};
+  const tk = dateKey(); const yk = dateKey(addDays(new Date(), -1));
+  modal((box, close) => {
+    const ti = h('input', { type: 'number', inputmode: 'numeric', min: 0, step: 1, value: days[tk]?.steps ?? '' });
+    const yi = h('input', { type: 'number', inputmode: 'numeric', min: 0, step: 1, value: days[yk]?.steps ?? '' });
+    box.append(h('h2', {}, 'Enter steps'),
+      h('p', { class: 'small muted' }, 'From your phone or watch. Leave a box empty if you don\'t know it.'),
+      h('div', { class: 'grid2' }, h('div', { class: 'field' }, h('label', {}, 'Today so far'), ti), h('div', { class: 'field' }, h('label', {}, 'Yesterday (full day)'), yi)),
+      h('button', { class: 'btn block', onclick: () => {
+        const bad = [ti.value, yi.value].some((v) => v !== '' && !(+v >= 0 && +v <= 100000));
+        if (bad) { toast('Steps should be between 0 and 100,000.'); return; }
+        if (ti.value !== '') recordSteps(tk, { steps: Math.round(+ti.value) });
+        if (yi.value !== '') recordSteps(yk, { steps: Math.round(+yi.value) });
+        close(); onDone?.();
+      } }, 'Save'));
+  });
 }
 
 export const areaNames = (j) => (j.areas.length ? j.areas.map((a) => PAIN_AREAS.find((p) => p.id === a)?.label.toLowerCase()).join(' & ') : (j.exIds.map((id) => BY_ID[id]?.name).join(', ') || 'injury'));
@@ -294,7 +355,9 @@ export function renderSessionPreview(root, query) {
     h('div', { class: 'header' }, h('a', { href: '#/home', class: 'btn ghost small' }, '← Base'), h('span', { class: 'tiny muted' }, recovery ? 'OPTIONAL' : `WEEK ${sess.prog.week}`)),
     h('h1', {}, `${info.icon} ${info.label}`),
     h('div', { class: 'row' }, h('span', { class: 'badge' }, `⏱ ${Math.round(sess.seconds / 60)} min + 1 min pep talks`), h('span', { class: 'badge' }, `🔥 ≈${sess.kcal} kcal`),
-      sess.catchUp ? h('span', { class: 'badge fire' }, `⚡ Catch-up: +${CATCH_UP.minutes} min, +${Math.round((CATCH_UP.volume - 1) * 100)}% volume`) : null),
+      sess.catchUp ? h('span', { class: 'badge fire' }, `⚡ Catch-up: +${CATCH_UP.minutes} min, +${Math.round((CATCH_UP.volume - 1) * 100)}% volume`) : null,
+      stepBadge(sess.stepAdjust)),
+    sess.stepAdjust && sess.stepAdjust.mode !== 'none' ? h('div', { class: `card ${sess.stepAdjust.mode === 'boost' ? 'alert' : 'good'}`, style: { marginTop: '12px' } }, h('div', { class: 'small' }, sess.stepAdjust.mode === 'boost' ? '👣⚡ ' : '👣🌿 ', sess.stepAdjust.reason)) : null,
     h('div', { class: 'card flat', style: { marginTop: '12px' } }, h('div', { class: 'small' }, h('b', {}, 'Gear: '), equip.size ? [...equip].join(', ') : 'none, bodyweight only',
       weights.length ? ` · Dumbbells: ${[...new Set(weights)].sort((a, b) => a - b).map((w) => `${round(fromKg(w, u), 1)}`).join(', ')} ${weightUnit(u)}` : ''),
     h('div', { class: 'tiny muted' }, 'Tap any drill to see the demo and how to do it.')),

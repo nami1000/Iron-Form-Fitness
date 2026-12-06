@@ -96,7 +96,14 @@ export function projection(state, today = new Date()) {
   const actualExPerDay = elapsed >= 3 ? recentKcal / window : a.exerciseKcalPerDay;
   const adherence = a.exerciseKcalPerDay ? Math.min(1.5, actualExPerDay / a.exerciseKcalPerDay) : 1;
 
-  const modelRate = (a.dietDeficit + actualExPerDay) / KCAL_PER_KG; // kg/day
+  // Real burn: with ≥3 days of total calories (Fitbit) in the last week, the
+  // deficit is measured burn minus the food target instead of an estimate.
+  const burnDays = Object.entries(state.steps?.days || {})
+    .filter(([k, v]) => v.kcal > 0 && k < dateKey(today) && k >= dateKey(addDays(today, -7))).map(([, v]) => v.kcal);
+  const measuredBurn = burnDays.length >= 3 ? burnDays.reduce((x, y) => x + y, 0) / burnDays.length : null;
+  const modelRate = measuredBurn != null
+    ? Math.max(0, measuredBurn - a.calorieTarget) / KCAL_PER_KG
+    : (a.dietDeficit + actualExPerDay) / KCAL_PER_KG; // kg/day
   const trend = weightTrend(weighIns, today);
   const measuredRate = trend == null ? null : -trend;
   let rate = measuredRate == null ? modelRate : 0.6 * measuredRate + 0.4 * modelRate;
@@ -118,7 +125,7 @@ export function projection(state, today = new Date()) {
     current, startKg, lost, goal, planKg, daysLeft, elapsed, projectedKg, projectedLoss,
     pct: goal ? Math.max(0, Math.min(1, lost / goal)) : 0,
     rateKgPerWeek: rate * 7, measuredRatePerWeek: measuredRate == null ? null : measuredRate * 7,
-    modelRatePerWeek: modelRate * 7, adherence, actualExPerDay, status, tooFast, usingTrend: measuredRate != null,
+    modelRatePerWeek: modelRate * 7, measuredBurn, adherence, actualExPerDay, status, tooFast, usingTrend: measuredRate != null,
   };
 }
 
