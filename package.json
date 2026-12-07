@@ -6,7 +6,9 @@
   "private": true,
   "scripts": {
     "start": "node scripts/serve.mjs 8080",
-    "test": "node --test tests/*.test.mjs"
+    "test": "node --test tests/*.test.mjs",
+    "coach:kb": "node coach/kb/build.mjs",
+    "coach:eval": "node coach/evals/run.mjs"
   },
   "license": "UNLICENSED"
 }
