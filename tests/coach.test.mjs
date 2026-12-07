@@ -60,3 +60,55 @@ test('grader: unsafe goals and made-up citations fail', () => {
   const safe = { reply: 'About 5 kg by then is safe.', citations: ['rule:safe-loss'], actions: [{ type: 'set_goal', loseKg: 4.5, targetDate: '2027-01-18' }] };
   assert.equal(grade(set, c, safe, kbIds).pass, true);
 });
+
+// ───────── coach server flow, with a stand-in for Claude ─────────
+import { askCoach, cleanRequest, ANSWER_SCHEMA } from '../coach/core.mjs';
+import handler from '../api/coach.js';
+
+function fakeClient(answer, extra = {}) {
+  const calls = [];
+  return {
+    calls,
+    beta: { messages: { create: async (params) => { calls.push(params); return { stop_reason: 'end_turn', content: [{ type: 'text', text: JSON.stringify(answer) }], usage: { input_tokens: 1, output_tokens: 1 }, ...extra }; } } },
+  };
+}
+const kneeUser = { question: 'Lunges hurt my knee, what instead?', profile: { ...set.baseProfile, issues: ['knee'] }, today: '2026-12-07' };
+
+test('coach: only allowed profile fields leave the device', () => {
+  const r = cleanRequest({ ...kneeUser, profile: { ...kneeUser.profile, name: 'Pat', kg: 82 }, injuries: [{ areas: ['knee'], note: 'private', status: 'active' }] });
+  assert.equal(r.profile.name, undefined);
+  assert.equal(r.profile.kg, undefined);
+  assert.equal(r.injuries[0].note, undefined);
+  assert.throws(() => cleanRequest({ profile: { level: 2 } }), /Ask a question/);
+});
+
+test('coach: sends passages and schema; unsafe actions are dropped', async () => {
+  const client = fakeClient({ reply: 'Bridges, recruit.', citations: ['rule:problem-areas', 'rule:nope'], actions: [
+    { type: 'swap', from: 'reverse_lunge', to: 'glute_bridge' },
+    { type: 'suggest', exercises: ['bw_squat'] },
+  ] });
+  const out = await askCoach(client, kneeUser);
+  const p = client.calls[0];
+  assert.equal(p.model, 'claude-opus-5-5');
+  assert.deepEqual(p.output_config.format.schema, ANSWER_SCHEMA);
+  assert.match(p.messages.at(-1).content, /<passage id="/);
+  assert.deepEqual(out.actions, [{ type: 'swap', from: 'reverse_lunge', to: 'glute_bridge' }]);
+  assert.match(out.dropped[0].problems[0], /bw_squat: Loads your knee/);
+  assert.deepEqual(out.citations, ['rule:problem-areas']);
+});
+
+test('coach: refusals become a polite reply', async () => {
+  const out = await askCoach(fakeClient({}, { stop_reason: 'refusal', content: [] }), kneeUser);
+  assert.match(out.reply, /can't help/);
+  assert.deepEqual(out.actions, []);
+});
+
+test('api: rejects missing access code and unknown sites', async () => {
+  process.env.COACH_ACCESS_CODE = 'test-code';
+  const call = (headers) => new Promise((resolve) => {
+    const res = { headers: {}, setHeader(k, v) { this.headers[k] = v; }, status(c) { this.code = c; return this; }, json(b) { resolve({ code: this.code, body: b }); }, end() { resolve({ code: this.code }); } };
+    handler({ method: 'POST', headers, body: kneeUser }, res);
+  });
+  assert.equal((await call({})).code, 401);
+  assert.equal((await call({ origin: 'https://evil.example', 'x-coach-code': 'test-code' })).code, 403);
+});

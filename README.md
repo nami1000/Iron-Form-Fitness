@@ -54,7 +54,7 @@ Iron Form is an installable web app (PWA) with no build step and no backend. Pla
 
 ## Quick start
 
-Requires [Node.js](https://nodejs.org/) 18+ (only to serve files and run tests; there are no npm dependencies).
+Requires [Node.js](https://nodejs.org/) 18+ (only to serve files and run tests). The app itself has no dependencies; the optional AI coach server uses the Anthropic SDK, so run `npm install` once before `npm test`.
 
 ```bash
 git clone https://github.com/nami1000/Iron-Form-Fitness.git
@@ -152,6 +152,7 @@ For visual checks, run `npm start` and open `/dev/gallery.html` (every pose) or 
 - Everything is stored **on your device** (browser `localStorage`). There are no accounts, analytics or trackers.
 - When hosted as a private Claude artifact, data is also synced to that artifact's **per-user private storage**, which only you can read.
 - Settings has **Export / Copy / Import backup** (JSON).
+- **AI coach (optional, in progress):** questions go to a small server on Vercel, which passes them to Claude (Anthropic). Only your question, level, problem areas, equipment, dumbbells, focus, workout length, days per week and active pain reports are sent; never your name, weight, weigh-ins, pain notes or Fitbit data. The server stores and logs nothing. Anthropic does not train on API data and normally deletes it within 30 days. See [`coach/README.md`](coach/README.md).
 - Voices use your device's built-in speech engine. Music is generated locally. No audio leaves the device.
 
 ---
